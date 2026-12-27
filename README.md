@@ -127,7 +127,7 @@ sequenceDiagram
         User->>Ext: Click "Generate Summary" or ask question
         Ext->>API: POST /ai-summary or POST /ask
         API->>Gemini: Policy text + rule findings + context
-        Gemini-->>API: Structured JSON TL;DR / grounded answer
+        Gemini-->>API: Structured JSON summary or grounded answer
         API-->>Ext: Display verdict, red flags, good signs, or answer
     end
 ```
