@@ -67,7 +67,7 @@ Existing highlighters either use **dumb keyword matching** (which falsely flags 
 | **Ask This Policy Q&A (`POST /ask`)** | Multi-turn chat inside the sidebar with starter prompt pills; answers are strictly grounded in the scanned policy text. |
 | **GDPR / CCPA / India DPDPA Checklist** | Evaluates **8 positive safeguards** (no-sell pledge, erasure right, encryption, DPO/grievance contact, advance notice, COPPA, opt-out, regulation mentions) with evidence snippets. |
 | **Shadow DOM Chrome MV3 Extension** | Isolated Obsidian Slate + Crisp White LegalTech UI with **zero CSS leakage**, inline SVG icons, toolbar risk-score badge, right-click **"Analyze selected policy text"** menu, and **Locate on page** smooth scroll & highlight pulse. |
-| **Paste Text, History & Policy Diff** | Popup includes a **Paste Text** tab for mobile app/Play Store policies, scan **History** stored locally, **Policy Diff** banners when a domain's score changes, configurable **API URL**, and one-click **Markdown report export**. |
+| **Paste Text, History & Policy Diff** | Popup includes a **Paste Text** tab for mobile app/Play Store policies, scan **History** stored locally, **Policy Diff** banners when a domain's score changes, configurable **API URL**, and one-click **2× Retina PNG Visual Report Card** export. |
 
 ---
 

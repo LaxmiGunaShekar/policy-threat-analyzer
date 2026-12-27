@@ -212,46 +212,564 @@
     }, 3200);
   }
 
-  function exportReportMarkdown() {
+  // ── High-DPI Visual PNG Report Card Renderer (Zero deps, dynamic height) ──
+  function drawRoundRect(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+
+  function wrapCanvasText(ctx, text, maxWidth, maxLines = 4) {
+    const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+    if (words.length === 0) return [];
+    const lines = [];
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const candidate = current + ' ' + words[i];
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else if (lines.length < maxLines - 1) {
+        lines.push(current);
+        current = words[i];
+      } else {
+        let tail = current;
+        while (tail.length > 0 && ctx.measureText(tail + '…').width > maxWidth) {
+          tail = tail.slice(0, -1).trimEnd();
+        }
+        lines.push(tail + '…');
+        return lines;
+      }
+    }
+    lines.push(current);
+    return lines;
+  }
+
+  function truncateCanvasText(ctx, text, maxWidth) {
+    let s = String(text || '');
+    if (ctx.measureText(s).width <= maxWidth) return s;
+    while (s.length > 0 && ctx.measureText(s + '…').width > maxWidth) {
+      s = s.slice(0, -1);
+    }
+    return s + '…';
+  }
+
+  function exportReportCardPNG() {
     if (!currentReport) {
-      showToast('Scan a policy first to export');
+      showToast('Scan a policy first to download card');
       return;
     }
+
     const r = currentReport;
-    const lines = [
-      `# Policy Safeguard Report`,
-      `**URL:** ${window.location.href}`,
-      `**Date:** ${new Date().toLocaleString()}`,
-      `**App Context:** ${r.context_label}`,
-      `**Risk Score:** ${r.overall_risk_score}/100 (${r.risk_level.toUpperCase()})`,
-      `**Breakdown:** ${r.severity_counts.red} Critical, ${r.severity_counts.yellow} Warning, ${r.severity_counts.green} Info`,
-      `**Safe Negations Filtered:** ${r.negated_clauses_skipped}`,
-      ``,
-      `## Summary`,
-      r.summary,
-      ``,
-      `## Flagged Clauses`,
+    const groups = groupMatches(r.matches).slice(0, 6);
+    const checks = r.compliance_checks || [];
+    const passedCount = checks.filter((c) => c.present).length;
+    const compPct = checks.length > 0 ? Math.round((passedCount / checks.length) * 100) : 0;
+    const lvl = r.risk_level || 'safe';
+    const score = Number(r.overall_risk_score) || 0;
+    const sc = r.severity_counts || { red: 0, yellow: 0, green: 0 };
+
+    const W = 1120;
+    const SCALE = 2; // Crisp 2240px Retina output
+    const PAD = 44;
+    const INNER_W = W - PAD * 2;
+    const COL_GAP = 24;
+    const LEFT_W = Math.round(INNER_W * 0.56);
+    const RIGHT_W = INNER_W - LEFT_W - COL_GAP;
+    const FONT = '"Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif';
+
+    const palette = {
+      safe: { main: '#10b981', dark: '#065f46', bg: '#dcfce7', soft: '#f0fdf4', border: '#bbf7d0', label: 'SAFE', headline: 'Looks Safe' },
+      caution: { main: '#f59e0b', dark: '#92400e', bg: '#fef3c7', soft: '#fffbeb', border: '#fde68a', label: 'CAUTION', headline: 'Caution Advised' },
+      dangerous: { main: '#ef4444', dark: '#991b1b', bg: '#fee2e2', soft: '#fef2f2', border: '#fecaca', label: 'DANGEROUS', headline: 'High Risk Detected' },
+    };
+    const p = palette[lvl] || palette.safe;
+
+    // Pre-measure wrapped text on a scratch canvas so height is 100% exact (zero clipping!)
+    const scratch = document.createElement('canvas');
+    scratch.width = 10;
+    scratch.height = 10;
+    const mctx = scratch.getContext('2d');
+
+    const aiText = aiCache && aiCache.source === 'gemini' ? String(aiCache.summary || '').trim() : '';
+    mctx.font = `400 14.5px ${FONT}`;
+    const aiLines = aiText ? wrapCanvasText(mctx, aiText, INNER_W - 56, 5) : [];
+
+    const clauseLayouts = groups.map((g) => {
+      const desc = [...g.descriptions][0] || '';
+      mctx.font = `400 13px ${FONT}`;
+      const dLines = wrapCanvasText(mctx, desc, LEFT_W - 44, 2);
+      const hasNote = Boolean(g.contextNote);
+      const itemH = 38 + dLines.length * 18 + (hasNote ? 26 : 0) + 14;
+      return { g, dLines, hasNote, itemH };
+    });
+
+    const leftBodyH =
+      clauseLayouts.length > 0
+        ? clauseLayouts.reduce((s, x) => s + x.itemH + 10, 0) - 10
+        : 92;
+    const rightBodyH = 68 + checks.length * 46;
+    const columnsH = Math.max(leftBodyH + 62, rightBodyH + 22);
+
+    const HEADER_H = 122;
+    const HERO_H = 198;
+    const AI_H = aiLines.length > 0 ? 58 + aiLines.length * 22 + 24 : 0;
+    const FOOTER_H = 64;
+    const H =
+      HEADER_H +
+      28 +
+      HERO_H +
+      (AI_H ? 20 + AI_H : 0) +
+      24 +
+      columnsH +
+      28 +
+      FOOTER_H;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W * SCALE;
+    canvas.height = H * SCALE;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(SCALE, SCALE);
+    ctx.textBaseline = 'top';
+
+    // Page Background
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(0, 0, W, H);
+
+    // ── Header Banner (Obsidian Slate -> Deep Indigo) ──────────────
+    const hGrad = ctx.createLinearGradient(0, 0, W, HEADER_H);
+    hGrad.addColorStop(0, '#0f172a');
+    hGrad.addColorStop(1, '#1e1b4b');
+    ctx.fillStyle = hGrad;
+    ctx.fillRect(0, 0, W, HEADER_H);
+
+    // Subtle indigo accent stripe at bottom of header
+    const barGrad = ctx.createLinearGradient(0, 0, W, 0);
+    barGrad.addColorStop(0, '#6366f1');
+    barGrad.addColorStop(0.5, '#818cf8');
+    barGrad.addColorStop(1, '#34d399');
+    ctx.fillStyle = barGrad;
+    ctx.fillRect(0, HEADER_H - 4, W, 4);
+
+    // Shield Logo Tile
+    const logoGrad = ctx.createLinearGradient(PAD, 31, PAD + 56, 87);
+    logoGrad.addColorStop(0, '#6366f1');
+    logoGrad.addColorStop(1, '#4338ca');
+    drawRoundRect(ctx, PAD, 31, 56, 56, 14);
+    ctx.fillStyle = logoGrad;
+    ctx.fill();
+
+    // Vector Shield Icon
+    ctx.save();
+    ctx.translate(PAD + 14, 44);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.6;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(14, 2);
+    ctx.lineTo(25, 7);
+    ctx.lineTo(25, 14);
+    ctx.quadraticCurveTo(25, 22, 14, 27);
+    ctx.quadraticCurveTo(3, 22, 3, 14);
+    ctx.lineTo(3, 7);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(9, 14);
+    ctx.lineTo(13, 18);
+    ctx.lineTo(20, 10);
+    ctx.stroke();
+    ctx.restore();
+
+    // Header Title
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 28px ${FONT}`;
+    ctx.fillText('Policy Safeguard', PAD + 74, 34);
+    ctx.fillStyle = '#a5b4fc';
+    ctx.font = `500 14.5px ${FONT}`;
+    ctx.fillText('Context-Aware Privacy & Terms Report Card', PAD + 74, 68);
+
+    // Right Header Metadata Pill
+    const domain = window.location.hostname || 'pasted-policy';
+    const dateStr = new Date().toLocaleDateString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+    ctx.font = `700 13.5px ${FONT}`;
+    const domText = truncateCanvasText(ctx, domain, 250);
+    const pillW = Math.max(150, ctx.measureText(domText).width + 32);
+    drawRoundRect(ctx, W - PAD - pillW, 33, pillW, 32, 16);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(165,180,252,0.35)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(domText, W - PAD - pillW / 2, 41);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `500 12.5px ${FONT}`;
+    ctx.fillText(`Scanned ${dateStr}  ·  v3.1`, W - PAD, 74);
+    ctx.textAlign = 'left';
+
+    // ── Hero Score Card ────────────────────────────────────────────
+    let curY = HEADER_H + 28;
+    ctx.save();
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.06)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 4;
+    drawRoundRect(ctx, PAD, curY, INNER_W, HERO_H, 18);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.restore();
+    drawRoundRect(ctx, PAD, curY, INNER_W, HERO_H, 18);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Colored top bar clipped to hero card
+    ctx.save();
+    drawRoundRect(ctx, PAD, curY, INNER_W, HERO_H, 18);
+    ctx.clip();
+    ctx.fillStyle = p.main;
+    ctx.fillRect(PAD, curY, INNER_W, 6);
+    ctx.restore();
+
+    // Score Ring
+    const ringCX = PAD + 94;
+    const ringCY = curY + HERO_H / 2 + 2;
+    const ringR = 58;
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.arc(ringCX, ringCY, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (score > 0) {
+      ctx.strokeStyle = p.main;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(ringCX, ringCY, ringR, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * score) / 100);
+      ctx.stroke();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `800 40px ${FONT}`;
+    ctx.fillText(String(score), ringCX, ringCY - 23);
+    ctx.fillStyle = '#64748b';
+    ctx.font = `600 13px ${FONT}`;
+    ctx.fillText('/ 100', ringCX, ringCY + 20);
+    ctx.textAlign = 'left';
+
+    // Verdict + Headline + Context Pill
+    const infoX = PAD + 188;
+    ctx.font = `800 11.5px ${FONT}`;
+    const vW = ctx.measureText(p.label).width + 24;
+    drawRoundRect(ctx, infoX, curY + 34, vW, 24, 12);
+    ctx.fillStyle = p.bg;
+    ctx.fill();
+    ctx.fillStyle = p.dark;
+    ctx.fillText(p.label, infoX + 12, curY + 40);
+
+    // Context pill beside verdict
+    const ctxText = `Context: ${r.context_label || 'General Web / App'}`;
+    ctx.font = `700 11.5px ${FONT}`;
+    const cW = ctx.measureText(ctxText).width + 24;
+    drawRoundRect(ctx, infoX + vW + 10, curY + 34, cW, 24, 12);
+    ctx.fillStyle = '#eef2ff';
+    ctx.fill();
+    ctx.strokeStyle = '#c7d2fe';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#3730a3';
+    ctx.fillText(ctxText, infoX + vW + 22, curY + 40);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `800 28px ${FONT}`;
+    ctx.fillText(p.headline, infoX, curY + 69);
+
+    ctx.fillStyle = '#475569';
+    ctx.font = `400 13.5px ${FONT}`;
+    const subLines = wrapCanvasText(
+      mctx,
+      `${r.word_count || 0} words scanned  ·  ${r.negated_clauses_skipped || 0} safe negation(s) filtered  ·  ${passedCount}/${checks.length} privacy protections detected`,
+      440,
+      2
+    );
+    subLines.forEach((ln, i) => ctx.fillText(ln, infoX, curY + 112 + i * 20));
+
+    // 3 Stat Tiles on the right of Hero Card
+    const tiles = [
+      { label: 'CRITICAL', val: sc.red, bg: '#fef2f2', bd: '#fecaca', fg: '#991b1b' },
+      { label: 'WARNING', val: sc.yellow, bg: '#fffbeb', bd: '#fde68a', fg: '#92400e' },
+      { label: 'INFO', val: sc.green, bg: '#f0fdf4', bd: '#bbf7d0', fg: '#166534' },
     ];
-    for (const m of r.matches) {
-      lines.push(`- **[${m.severity.toUpperCase()}] ${m.category}**: ${m.description}`);
-      lines.push(`  - Excerpt: "${m.matched_text}"`);
-      if (m.context_note) lines.push(`  - Context: ${m.context_note}`);
-      lines.push(`  - Recommendation: ${m.recommendation}`);
+    const tileW = 104;
+    const tileGap = 12;
+    const tilesStartX = PAD + INNER_W - (tileW * 3 + tileGap * 2) - 28;
+    tiles.forEach((t, idx) => {
+      const tx = tilesStartX + idx * (tileW + tileGap);
+      const ty = curY + 50;
+      drawRoundRect(ctx, tx, ty, tileW, 98, 14);
+      ctx.fillStyle = t.bg;
+      ctx.fill();
+      ctx.strokeStyle = t.bd;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = t.fg;
+      ctx.font = `800 34px ${FONT}`;
+      ctx.fillText(String(t.val), tx + tileW / 2, ty + 20);
+      ctx.font = `700 10.5px ${FONT}`;
+      ctx.fillText(t.label, tx + tileW / 2, ty + 66);
+      ctx.textAlign = 'left';
+    });
+
+    curY += HERO_H + 20;
+
+    // ── Optional Hybrid AI Summary Card ────────────────────────────
+    if (aiLines.length > 0) {
+      drawRoundRect(ctx, PAD, curY, INNER_W, AI_H, 16);
+      const aiGrad = ctx.createLinearGradient(PAD, curY, PAD + INNER_W, curY + AI_H);
+      aiGrad.addColorStop(0, '#eef2ff');
+      aiGrad.addColorStop(1, '#f5f3ff');
+      ctx.fillStyle = aiGrad;
+      ctx.fill();
+      ctx.strokeStyle = '#c7d2fe';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#3730a3';
+      ctx.font = `800 12px ${FONT}`;
+      ctx.fillText('HYBRID AI LAWYER TL;DR  ·  GOOGLE GEMINI', PAD + 24, curY + 20);
+
+      ctx.fillStyle = '#1e293b';
+      ctx.font = `400 14.5px ${FONT}`;
+      aiLines.forEach((ln, idx) => ctx.fillText(ln, PAD + 24, curY + 46 + idx * 22));
+
+      curY += AI_H + 20;
+    } else {
+      curY += 4;
     }
-    lines.push('', '## Compliance Checklist');
-    for (const c of r.compliance_checks || []) {
-      lines.push(`- [${c.present ? 'x' : ' '}] ${c.title} (${c.regulation})`);
+
+    // ── Two-Column Body ────────────────────────────────────────────
+    const leftX = PAD;
+    const rightX = PAD + LEFT_W + COL_GAP;
+
+    // Left Column Card: Top Flagged Clauses
+    drawRoundRect(ctx, leftX, curY, LEFT_W, columnsH, 16);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `800 15px ${FONT}`;
+    ctx.fillText('Top Flagged Clauses', leftX + 20, curY + 20);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#64748b';
+    ctx.font = `600 12px ${FONT}`;
+    const totalCats = groupMatches(r.matches).length;
+    ctx.fillText(
+      totalCats > 6 ? `Showing 6 of ${totalCats} categories` : `${totalCats} ${totalCats === 1 ? 'category' : 'categories'}`,
+      leftX + LEFT_W - 20,
+      curY + 22
+    );
+    ctx.textAlign = 'left';
+
+    let ly = curY + 52;
+    if (clauseLayouts.length === 0) {
+      drawRoundRect(ctx, leftX + 18, ly, LEFT_W - 36, 76, 12);
+      ctx.fillStyle = '#f0fdf4';
+      ctx.fill();
+      ctx.strokeStyle = '#bbf7d0';
+      ctx.stroke();
+      ctx.fillStyle = '#166534';
+      ctx.font = `700 14px ${FONT}`;
+      ctx.fillText('No risky clauses detected in this document.', leftX + 38, ly + 29);
+    } else {
+      for (const { g, dLines, hasNote, itemH } of clauseLayouts) {
+        const cp = palette[g.severity === 'red' ? 'dangerous' : g.severity === 'yellow' ? 'caution' : 'safe'];
+        drawRoundRect(ctx, leftX + 18, ly, LEFT_W - 36, itemH, 11);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fill();
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Left severity stripe
+        ctx.save();
+        drawRoundRect(ctx, leftX + 18, ly, LEFT_W - 36, itemH, 11);
+        ctx.clip();
+        ctx.fillStyle = cp.main;
+        ctx.fillRect(leftX + 18, ly, 4.5, itemH);
+        ctx.restore();
+
+        // Category title + pill
+        ctx.fillStyle = '#0f172a';
+        ctx.font = `700 13.5px ${FONT}`;
+        const maxTitleW = LEFT_W - 150;
+        ctx.fillText(truncateCanvasText(ctx, g.category, maxTitleW), leftX + 32, ly + 12);
+
+        const sLbl = g.severity === 'red' ? 'CRITICAL' : g.severity === 'yellow' ? 'WARNING' : 'INFO';
+        ctx.font = `800 9.5px ${FONT}`;
+        const spW = ctx.measureText(sLbl).width + 16;
+        drawRoundRect(ctx, leftX + LEFT_W - 30 - spW, ly + 11, spW, 19, 9.5);
+        ctx.fillStyle = cp.bg;
+        ctx.fill();
+        ctx.fillStyle = cp.dark;
+        ctx.fillText(sLbl, leftX + LEFT_W - 30 - spW + 8, ly + 15);
+
+        // Description lines
+        ctx.fillStyle = '#475569';
+        ctx.font = `400 12.5px ${FONT}`;
+        dLines.forEach((ln, i) => ctx.fillText(ln, leftX + 32, ly + 35 + i * 18));
+
+        if (hasNote) {
+          const ny = ly + 35 + dLines.length * 18 + 5;
+          ctx.fillStyle = '#3730a3';
+          ctx.font = `600 11px ${FONT}`;
+          ctx.fillText(truncateCanvasText(ctx, `Context: ${g.contextNote}`, LEFT_W - 68), leftX + 32, ny);
+        }
+
+        ly += itemH + 10;
+      }
     }
-    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `policy-report-${window.location.hostname || 'page'}.md`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    showToast('Downloaded Markdown report');
+
+    // Right Column Card: Compliance Checklist
+    drawRoundRect(ctx, rightX, curY, RIGHT_W, columnsH, 16);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `800 15px ${FONT}`;
+    ctx.fillText('Compliance Checklist', rightX + 20, curY + 20);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = compPct >= 65 ? '#059669' : '#d97706';
+    ctx.font = `800 15px ${FONT}`;
+    ctx.fillText(`${compPct}%`, rightX + RIGHT_W - 20, curY + 20);
+    ctx.textAlign = 'left';
+
+    // Progress bar
+    const pbX = rightX + 20;
+    const pbY = curY + 49;
+    const pbW = RIGHT_W - 40;
+    drawRoundRect(ctx, pbX, pbY, pbW, 9, 4.5);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fill();
+    if (compPct > 0) {
+      drawRoundRect(ctx, pbX, pbY, Math.max(12, (pbW * compPct) / 100), 9, 4.5);
+      ctx.fillStyle = compPct >= 65 ? '#10b981' : '#f59e0b';
+      ctx.fill();
+    }
+
+    let ry = curY + 74;
+    for (const c of checks) {
+      drawRoundRect(ctx, rightX + 18, ry, RIGHT_W - 36, 39, 9);
+      ctx.fillStyle = c.present ? '#f0fdf4' : '#fffbeb';
+      ctx.fill();
+      ctx.strokeStyle = c.present ? '#bbf7d0' : '#fde68a';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Check / Warning vector dot
+      const icX = rightX + 34;
+      const icY = ry + 19.5;
+      ctx.beginPath();
+      ctx.arc(icX, icY, 8.5, 0, Math.PI * 2);
+      ctx.fillStyle = c.present ? '#10b981' : '#f59e0b';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (c.present) {
+        ctx.beginPath();
+        ctx.moveTo(icX - 3.6, icY + 0.2);
+        ctx.lineTo(icX - 1, icY + 3);
+        ctx.lineTo(icX + 4, icY - 2.8);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(icX, icY - 3.5);
+        ctx.lineTo(icX, icY + 0.8);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(icX, icY + 4, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 12px ${FONT}`;
+      ctx.fillText(truncateCanvasText(ctx, c.title, RIGHT_W - 82), rightX + 51, ry + 7);
+      ctx.fillStyle = '#64748b';
+      ctx.font = `600 10px ${FONT}`;
+      ctx.fillText(c.regulation, rightX + 51, ry + 23);
+
+      ry += 46;
+    }
+
+    // ── Footer ─────────────────────────────────────────────────────
+    const footY = H - FOOTER_H;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, footY, W, FOOTER_H);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, footY, W, 1);
+
+    ctx.fillStyle = '#10b981';
+    ctx.beginPath();
+    ctx.arc(PAD + 5, footY + 32, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#334155';
+    ctx.font = `700 12px ${FONT}`;
+    ctx.fillText('Generated locally by Policy Safeguard v3.1', PAD + 17, footY + 25);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#64748b';
+    ctx.font = `500 11.5px ${FONT}`;
+    ctx.fillText(
+      truncateCanvasText(ctx, window.location.href, 500),
+      W - PAD,
+      footY + 25
+    );
+    ctx.textAlign = 'left';
+
+    // Trigger clean PNG download
+    const safeHost = (window.location.hostname || 'policy').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+    const filename = `policy-safeguard-${safeHost}.png`;
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        showToast('Could not generate PNG card');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('Saved PNG report card!');
+    }, 'image/png');
   }
 
   function openSidebar() {
@@ -324,7 +842,7 @@
             </div>
           </div>
           <div class="ps-header-actions">
-            <button class="ps-icon-btn" id="ps-export" type="button" title="Download Markdown report" aria-label="Download report">${ICONS.download}</button>
+            <button class="ps-icon-btn" id="ps-export" type="button" title="Download PNG Report Card" aria-label="Download PNG report card">${ICONS.download}</button>
             <button class="ps-icon-btn close" id="ps-close" type="button" title="Close (Esc)" aria-label="Close sidebar">${ICONS.close}</button>
           </div>
         </header>
@@ -364,7 +882,7 @@
 
     shadowRoot.getElementById('ps-close').addEventListener('click', closeSidebar);
     shadowRoot.getElementById('ps-backdrop').addEventListener('click', closeSidebar);
-    shadowRoot.getElementById('ps-export').addEventListener('click', exportReportMarkdown);
+    shadowRoot.getElementById('ps-export').addEventListener('click', exportReportCardPNG);
     shadowRoot.getElementById('ps-trigger').addEventListener('click', () => {
       openSidebar();
       runAnalysis();
@@ -565,6 +1083,7 @@
           <button class="ps-btn-primary" id="ps-cta-ai" type="button">${ICONS.spark}<span>AI Lawyer TL;DR</span></button>
           <button class="ps-btn-secondary" id="ps-cta-ask" type="button">${ICONS.chat}<span>Ask Policy</span></button>
         </div>
+        <button class="ps-btn-secondary ps-btn-full" id="ps-cta-card" type="button" style="margin-bottom:12px">${ICONS.download}<span>Download Visual Report Card (PNG)</span></button>
 
         ${topPreviewHtml}
       </section>
@@ -734,6 +1253,7 @@
       if (!aiCache) shadowRoot.getElementById('ps-ai-btn')?.click();
     });
     shadowRoot.getElementById('ps-cta-ask')?.addEventListener('click', () => switchTab('ask'));
+    shadowRoot.getElementById('ps-cta-card')?.addEventListener('click', exportReportCardPNG);
     shadowRoot.querySelectorAll('[data-open-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = btn.dataset.openCat;
