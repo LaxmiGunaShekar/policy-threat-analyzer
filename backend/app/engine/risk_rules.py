@@ -5,8 +5,7 @@ level, a plain-English description of the threat, and a user recommendation.
 """
 
 import re
-from dataclasses import dataclass, field
-from typing import ClassVar
+from dataclasses import dataclass
 
 from app.engine.risk_categories import RiskCategory, SeverityLevel
 
@@ -62,8 +61,8 @@ RISK_RULES: list[RiskRule] = [
         rule_id="DATA_SELL_004",
         category=RiskCategory.DATA_SELLING,
         severity=SeverityLevel.YELLOW,
-        pattern=_compile(r"(?:data|information).{0,40}?(?:may|will|could)\s.{0,20}?(?:be\s)?(?:shared|disclosed|transferred)"),
-        description="Your data may be shared or disclosed to other parties.",
+        pattern=_compile(r"(?:personal\s+data|user\s+data|your\s+information).{0,35}?(?:may|will|could)\s.{0,15}?(?:be\s)?(?:shared|disclosed|transferred)\s.{0,25}?(?:with|to)\s.{0,25}?(?:third|partner|affiliate|advertis|vendor|marketing)"),
+        description="Your data may be shared or disclosed to external parties.",
         recommendation="Review who the data is shared with and for what purpose.",
     ),
 
@@ -114,8 +113,8 @@ RISK_RULES: list[RiskRule] = [
         rule_id="FIN_003",
         category=RiskCategory.FINANCIAL_AUTO_DEBIT,
         severity=SeverityLevel.RED,
-        pattern=_compile(r"(?:penalt|late\s?fee|overdue\s?charge|default\s?charge|interest\s?rate\s?(?:of|up\s?to)\s?\d{2,})"),
-        description="Penalty fees or excessive interest rates may be imposed.",
+        pattern=_compile(r"(?:penalt\w*\s?(?:fee|charge|interest)|late\s?fee|overdue\s?charge|default\s?charge|interest\s?rate\s?(?:of|up\s?to)\s?(?:[3-9]\d|\d{3})\s?%)"),
+        description="Penalty fees or excessive interest rates (30%+) may be imposed.",
         recommendation="Read penalty clauses carefully. Interest rates above 36% APR are predatory.",
     ),
     RiskRule(
@@ -254,7 +253,7 @@ RISK_RULES: list[RiskRule] = [
         rule_id="TERM_001",
         category=RiskCategory.ACCOUNT_TERMINATION,
         severity=SeverityLevel.YELLOW,
-        pattern=_compile(r"(?:terminat\w*|suspend\w*|deactivat\w*|delet\w*|ban\w*).{0,30}?(?:account|access|service).{0,40}?(?:at\s?any\s?time|without\s?(?:prior\s?)?(?:notice|reason|cause)|sole\s?discretion)"),
+        pattern=_compile(r"(?:we|company|platform|provider|service)\s.{0,30}?(?:terminat\w*|suspend\w*|deactivat\w*|ban\w*|clos\w*).{0,30}?(?:account|access|service).{0,40}?(?:at\s?any\s?time|without\s?(?:prior\s?)?(?:notice|reason|cause)|sole\s?discretion)"),
         description="Your account may be terminated without notice or reason.",
         recommendation="Export your data regularly in case of sudden termination.",
     ),

@@ -1,24 +1,84 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <title>Policy Safeguard</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="header">
-    <div class="logo">🛡️</div>
-    <h1>Policy Safeguard</h1>
-  </div>
-  
-  <div class="content">
-    <p>Analyze the terms and privacy policy of the current page to uncover hidden threats.</p>
-    <button id="scan-btn">Scan Current Page</button>
-  </div>
-  
-  <div class="footer">
-    Backend Status: <span id="status-indicator" class="offline">Checking...</span>
-  </div>
+  <header class="header">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+      </div>
+      <div>
+        <h1>Policy Safeguard</h1>
+        <div class="sub">Context-Aware Threat Analyzer</div>
+      </div>
+    </div>
+    <span id="status-badge" class="status-badge checking">Checking…</span>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Popup views">
+    <button class="tab active" role="tab" aria-selected="true" data-tab="scan" type="button">Scan</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="paste" type="button">Paste Text</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="history" type="button">History</button>
+  </nav>
+
+  <main class="panel-wrap">
+    <!-- Tab: Scan Current Page -->
+    <section class="panel active" id="panel-scan" role="tabpanel">
+      <p class="desc">Scan the active tab for predatory clauses, context-adjusted risks, GDPR/DPDPA protections, and AI summaries.</p>
+      <button id="scan-btn" class="primary-btn" type="button">Scan Current Page</button>
+      <div id="scan-msg" class="msg" role="alert"></div>
+
+      <details class="settings">
+        <summary>Backend Settings</summary>
+        <div class="settings-body">
+          <label for="api-base-input">API URL</label>
+          <div class="settings-row">
+            <input id="api-base-input" type="url" placeholder="http://localhost:8000">
+            <button id="save-api-btn" class="secondary-btn" type="button">Save</button>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- Tab: Paste Policy Text -->
+    <section class="panel" id="panel-paste" role="tabpanel">
+      <label class="field-label" for="paste-context">App Context</label>
+      <select id="paste-context" class="select-input">
+        <option value="">Auto-detect</option>
+        <option value="lending_finance">Lending &amp; Finance</option>
+        <option value="communication_media">Video, Voice &amp; Media</option>
+        <option value="navigation_maps">Maps, Travel &amp; Delivery</option>
+        <option value="health_fitness">Health &amp; Wellness</option>
+        <option value="ecommerce">E-Commerce &amp; Retail</option>
+        <option value="social_media">Social Media &amp; Community</option>
+        <option value="productivity_saas">Productivity &amp; SaaS</option>
+        <option value="general">General Web / App</option>
+      </select>
+
+      <label class="field-label" for="paste-text">Policy / Terms Text</label>
+      <textarea id="paste-text" class="textarea-input" rows="5" placeholder="Paste any Privacy Policy or Terms of Service text here…"></textarea>
+      <button id="paste-scan-btn" class="primary-btn" type="button">Analyze Pasted Text</button>
+      <div id="paste-result" class="paste-result"></div>
+    </section>
+
+    <!-- Tab: Scan History -->
+    <section class="panel" id="panel-history" role="tabpanel">
+      <div class="history-head">
+        <span class="field-label" style="margin:0">Recent Scans</span>
+        <button id="clear-history-btn" class="link-btn" type="button">Clear</button>
+      </div>
+      <div id="history-list" class="history-list"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span id="version-label">v3.0.0</span>
+    <span>Local FastAPI + Gemini</span>
+  </footer>
 
   <script src="popup.js"></script>
 </body>
